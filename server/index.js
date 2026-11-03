@@ -1,0 +1,18 @@
+require("node:dns/promises").setServers(["8.8.8.8", "1.1.1.1"]);
+require("dotenv").config();
+const express = require("express");
+const mongoose = require("mongoose");
+const cors = require("cors");
+const helmet = require("helmet");
+
+const app = express();
+app.use(helmet());
+app.use(cors());
+app.use(express.json());
+
+app.get("/api/health", (req, res) => res.json({ status: "ok", app: "Femmely" }));
+
+mongoose
+  .connect(process.env.MONGO_URI)
+  .then(() => app.listen(5000, () => console.log("Server running on port 5000")))
+  .catch((err) => console.error("DB error:", err.message));
