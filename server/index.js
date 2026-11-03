@@ -13,6 +13,9 @@ app.use(express.json());
 const authRoutes = require("./routes/auth");
 app.use("/api/auth", authRoutes);
 
+const doctorRoutes = require("./routes/doctors");
+app.use("/api/doctors", doctorRoutes);
+
 app.get("/api/health", (req, res) => res.json({ status: "ok", app: "Femmely" }));
 
 mongoose
