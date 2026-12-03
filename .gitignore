@@ -1,2 +1,4 @@
 node_modules
 .env
+# Chroma vector database
+ai-service/knowledge-base/vectorstore/

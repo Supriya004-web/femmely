@@ -1,6 +1,6 @@
 const express = require("express");
 const Doctor = require("../models/Doctor");
-
+const mongoose = require("mongoose");
 const router = express.Router();
 
 // GET /api/doctors?city=&gender=&mode=&specialization=&language=&maxFee=
@@ -29,7 +29,17 @@ router.get("/", async (req, res) => {
 // GET /api/doctors/:id
 router.get("/:id", async (req, res) => {
   try {
-    const doctor = await Doctor.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid doctor ID",
+      });
+    }
+
+    const doctor = await Doctor.findOne({
+      _id: req.params.id,
+      verified: true,
+    });
     if (!doctor) {
       return res.status(404).json({ message: "Doctor nahi mila" });
     }

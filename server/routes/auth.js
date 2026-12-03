@@ -15,15 +15,29 @@ router.post("/signup", async (req, res) => {
     const { name, email, password, language } = req.body;
 
     if (!name || !email || !password) {
-      return res.status(400).json({ message: "Naam, email aur password zaroori hain" });
+      return res.status(400).json({
+        message: "name, email and password is must"
+      });
     }
 
-    const exists = await User.findOne({ email });
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const exists = await User.findOne({
+      email: normalizedEmail
+    });
+
     if (exists) {
-      return res.status(400).json({ message: "Is email se account pehle se hai" });
+      return res.status(400).json({
+        message: "Already have an account"
+      });
     }
 
-    const user = await User.create({ name, email, password, language });
+    const user = await User.create({
+      name,
+      email: normalizedEmail,
+      password,
+      language
+    });
 
     res.status(201).json({
       _id: user._id,
@@ -32,6 +46,7 @@ router.post("/signup", async (req, res) => {
       language: user.language,
       token: generateToken(user._id),
     });
+
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -41,16 +56,18 @@ router.post("/signup", async (req, res) => {
 router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
+    const normalizedEmail = email.trim().toLowerCase();
 
     if (!email || !password) {
-      return res.status(400).json({ message: "Email aur password daalein" });
+      return res.status(400).json({ message: "enter Email or Password" });
     }
 
     // password by default hidden hai, isliye .select("+password")
-    const user = await User.findOne({ email }).select("+password");
-
+    const user = await User.findOne({
+      email: normalizedEmail
+    }).select("+password");
     if (!user || !(await user.matchPassword(password))) {
-      return res.status(401).json({ message: "Email ya password galat hai" });
+      return res.status(401).json({ message: "Email or password is wrong" });
     }
 
     res.json({
