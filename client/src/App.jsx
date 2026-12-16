@@ -1,7 +1,9 @@
-
 import { useState, useEffect } from "react";
 import axios from "axios";
+import { Routes, Route } from "react-router-dom";
 import Dashboard from "./components/Dashboard";
+import VideoCallPage from "./components/VideoCallPage";
+
 const API_URL = "http://localhost:5000/api/auth";
 
 function App() {
@@ -36,14 +38,13 @@ function App() {
           },
         });
 
-        setUser(response.data);
+        // Works whether the server sends the user directly or inside { user }
+        setUser(response.data.user || response.data);
         setIsAuthenticated(true);
-
       } catch (err) {
         localStorage.removeItem("femmelyToken");
         setIsAuthenticated(false);
         setUser(null);
-
       } finally {
         setAuthChecking(false);
       }
@@ -69,20 +70,18 @@ function App() {
     try {
       const endpoint = isLogin ? "/login" : "/signup";
 
-      const response = await axios.post(
-        `${API_URL}${endpoint}`,
-        formData
-      );
+      const response = await axios.post(`${API_URL}${endpoint}`, formData);
 
       localStorage.setItem("femmelyToken", response.data.token);
 
-      setUser(response.data.user || response.data);
+      const loggedInUser = response.data.user || response.data;
+      setUser(loggedInUser);
       setIsAuthenticated(true);
 
       setMessage(
         isLogin
-          ? `Welcome back, ${response.data.name}!`
-          : `Account created successfully, ${response.data.name}!`
+          ? `Welcome back, ${loggedInUser.name}!`
+          : `Account created successfully, ${loggedInUser.name}!`
       );
 
       setFormData({
@@ -91,205 +90,200 @@ function App() {
         password: "",
         language: "en",
       });
-
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Something went wrong. Please try again."
+          "Something went wrong. Please try again."
       );
     } finally {
       setLoading(false);
     }
   };
 
+  const handleLogout = () => {
+    localStorage.removeItem("femmelyToken");
+    setUser(null);
+    setIsAuthenticated(false);
+    setIsLogin(true);
+    setMessage("");
+    setError("");
+  };
+
+  // ---- What the normal page shows (loading / dashboard / login) ----
+  let mainContent;
+
   if (authChecking) {
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-[#fff8f7]">
-      <p className="text-pink-600 font-semibold">
-        Loading Femmely...
-      </p>
-    </div>
-  );
-}
+    mainContent = (
+      <div className="min-h-screen flex items-center justify-center bg-[#fff8f7]">
+        <p className="text-pink-600 font-semibold">Loading Femmely...</p>
+      </div>
+    );
+  } else if (isAuthenticated) {
+    mainContent = <Dashboard user={user}
+    onLogout={handleLogout}
+    onUserUpdate={(changes) => setUser((prev) => ({ ...prev, ...changes }))}
+  />
+  } else {
+    mainContent = (
+      <div className="min-h-screen bg-[#fff8f7] flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl p-8">
+          <div className="text-center mb-8">
+            <h1 className="text-4xl font-bold text-pink-600">Femmely</h1>
 
-if (isAuthenticated) {
-  return (
-    <Dashboard
-      user={user}
-      onLogout={() => {
-        localStorage.removeItem("femmelyToken");
-        setUser(null);
-        setIsAuthenticated(false);
-        setIsLogin(true);
-        setMessage("");
-        setError("");
-      }}
-    />
-  );
-}
+            <p className="text-gray-500 mt-2">
+              Your safe space, your voice, your health.
+            </p>
+          </div>
 
-  return (
-    <div className="min-h-screen bg-[#fff8f7] flex items-center justify-center px-4 py-10">
+          <div className="flex bg-pink-50 rounded-xl p-1 mb-7">
+            <button
+              type="button"
+              onClick={() => {
+                setIsLogin(false);
+                setMessage("");
+                setError("");
+              }}
+              className={`w-1/2 py-3 rounded-lg font-semibold transition ${
+                !isLogin ? "bg-pink-600 text-white shadow" : "text-gray-600"
+              }`}
+            >
+              Sign Up
+            </button>
 
-      <div className="w-full max-w-md bg-white rounded-3xl shadow-xl p-8">
+            <button
+              type="button"
+              onClick={() => {
+                setIsLogin(true);
+                setMessage("");
+                setError("");
+              }}
+              className={`w-1/2 py-3 rounded-lg font-semibold transition ${
+                isLogin ? "bg-pink-600 text-white shadow" : "text-gray-600"
+              }`}
+            >
+              Login
+            </button>
+          </div>
 
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-pink-600">
-            Femmely
-          </h1>
+          <h2 className="text-2xl font-bold text-gray-800 mb-2">
+            {isLogin ? "Welcome Back!" : "Create Your Account"}
+          </h2>
 
-          <p className="text-gray-500 mt-2">
-            Your safe space, your voice, your health.
+          <p className="text-gray-500 text-sm mb-6">
+            {isLogin
+              ? "Login to continue your journey with Femmely."
+              : "Join Femmely and take a step towards better wellbeing."}
           </p>
-        </div>
 
-        <div className="flex bg-pink-50 rounded-xl p-1 mb-7">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {!isLogin && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Your Name
+                </label>
 
-          <button
-            type="button"
-            onClick={() => {
-              setIsLogin(false);
-              setMessage("");
-              setError("");
-            }}
-            className={`w-1/2 py-3 rounded-lg font-semibold transition ${!isLogin
-              ? "bg-pink-600 text-white shadow"
-              : "text-gray-600"
-              }`}
-          >
-            Sign Up
-          </button>
+                <input
+                  type="text"
+                  name="name"
+                  value={formData.name}
+                  onChange={handleChange}
+                  placeholder="Enter your name"
+                  required
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-pink-500"
+                />
+              </div>
+            )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setIsLogin(true);
-              setMessage("");
-              setError("");
-            }}
-            className={`w-1/2 py-3 rounded-lg font-semibold transition ${isLogin
-              ? "bg-pink-600 text-white shadow"
-              : "text-gray-600"
-              }`}
-          >
-            Login
-          </button>
-
-        </div>
-
-        <h2 className="text-2xl font-bold text-gray-800 mb-2">
-          {isLogin ? "Welcome Back!" : "Create Your Account"}
-        </h2>
-
-        <p className="text-gray-500 text-sm mb-6">
-          {isLogin
-            ? "Login to continue your journey with Femmely."
-            : "Join Femmely and take a step towards better wellbeing."}
-        </p>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-
-          {!isLogin && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Your Name
+                Email Address
               </label>
 
               <input
-                type="text"
-                name="name"
-                value={formData.name}
+                type="email"
+                name="email"
+                value={formData.email}
                 onChange={handleChange}
-                placeholder="Enter your name"
+                placeholder="Enter your email"
                 required
                 className="w-full border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-pink-500"
               />
             </div>
-          )}
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Email Address
-            </label>
-
-            <input
-              type="email"
-              name="email"
-              value={formData.email}
-              onChange={handleChange}
-              placeholder="Enter your email"
-              required
-              className="w-full border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-pink-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Password
-            </label>
-
-            <input
-              type="password"
-              name="password"
-              value={formData.password}
-              onChange={handleChange}
-              placeholder="Enter your password"
-              required
-              minLength={6}
-              className="w-full border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-pink-500"
-            />
-          </div>
-
-          {!isLogin && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Preferred Language
+                Password
               </label>
 
-              <select
-                name="language"
-                value={formData.language}
+              <input
+                type="password"
+                name="password"
+                value={formData.password}
                 onChange={handleChange}
+                placeholder="Enter your password"
+                required
+                minLength={6}
                 className="w-full border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-pink-500"
-              >
-                <option value="en">English</option>
-                <option value="hi">Hindi</option>
-              </select>
+              />
             </div>
-          )}
 
-          {error && (
-            <p className="text-red-600 text-sm bg-red-50 p-3 rounded-lg">
-              {error}
-            </p>
-          )}
+            {!isLogin && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Preferred Language
+                </label>
 
-          {message && (
-            <p className="text-green-700 text-sm bg-green-50 p-3 rounded-lg">
-              {message}
-            </p>
-          )}
+                <select
+                  name="language"
+                  value={formData.language}
+                  onChange={handleChange}
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 outline-none focus:border-pink-500"
+                >
+                  <option value="en">English</option>
+                  <option value="hi">Hindi</option>
+                </select>
+              </div>
+            )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-pink-600 hover:bg-pink-700 disabled:opacity-60 text-white font-semibold py-3 rounded-xl transition"
-          >
-            {loading
-              ? "Please wait..."
-              : isLogin
+            {error && (
+              <p className="text-red-600 text-sm bg-red-50 p-3 rounded-lg">
+                {error}
+              </p>
+            )}
+
+            {message && (
+              <p className="text-green-700 text-sm bg-green-50 p-3 rounded-lg">
+                {message}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-pink-600 hover:bg-pink-700 disabled:opacity-60 text-white font-semibold py-3 rounded-xl transition"
+            >
+              {loading
+                ? "Please wait..."
+                : isLogin
                 ? "Login"
                 : "Create Account"}
-          </button>
+            </button>
+          </form>
 
-        </form>
-
-        <p className="text-center text-xs text-gray-400 mt-7">
-          Your wellbeing matters. You are not alone.
-        </p>
-
+          <p className="text-center text-xs text-gray-400 mt-7">
+            Your wellbeing matters. You are not alone.
+          </p>
+        </div>
       </div>
-    </div>
+    );
+  }
+
+  // ---- Routes: video call page + everything else ----
+  return (
+    <Routes>
+      <Route path="/video-call/:appointmentId" element={<VideoCallPage />} />
+      <Route path="*" element={mainContent} />
+    </Routes>
   );
 }
 

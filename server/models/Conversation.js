@@ -1,17 +1,21 @@
 const mongoose = require("mongoose");
 
-const messageSchema = new mongoose.Schema({
-  role: { type: String, enum: ["user", "assistant"], required: true },
-  text: { type: String, required: true, trim: true },
-  emergency: { type: Boolean, default: false },
-  sources: [
+const messageSchema = new mongoose.Schema(
   {
-    source: { type: String },
-    page: { type: Number },
+    role: { type: String, enum: ["user", "assistant"], required: true },
+    text: { type: String, required: true, trim: true },
+    emergency: { type: Boolean, default: false },
+    sources: [
+      {
+        _id: false,
+        source: { type: String },
+        page: { type: Number },
+      },
+    ],
+    createdAt: { type: Date, default: Date.now },
   },
-],
-  createdAt: { type: Date, default: Date.now },
-}, { _id: true });
+  { _id: true }
+);
 
 const conversationSchema = new mongoose.Schema(
   {
@@ -36,7 +40,7 @@ const conversationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-module.exports = mongoose.model(
-  "Conversation",
-  conversationSchema
-);
+// The guard prevents "Cannot overwrite model once compiled" errors
+module.exports =
+  mongoose.models.Conversation ||
+  mongoose.model("Conversation", conversationSchema);

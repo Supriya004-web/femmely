@@ -2,3 +2,13 @@ node_modules
 .env
 # Chroma vector database
 ai-service/knowledge-base/vectorstore/
+node_modules/
+.env
+**/.env
+__pycache__/
+*.pyc
+venv/
+.venv/
+ai-service/knowledge-base/vectorstore/
+dist/
+.DS_Store

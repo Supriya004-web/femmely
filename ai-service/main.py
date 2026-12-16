@@ -1,5 +1,7 @@
-
 import os
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -7,11 +9,28 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from google import genai
+from google.genai import types
 
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
 
 load_dotenv()
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+VECTORSTORE_DIR = os.path.join(BASE_DIR, "knowledge-base", "vectorstore")
+
+# Optional settings in .env:
+#   GEMINI_MODEL=<a model name from http://localhost:8000/models>
+#   DEBUG_ERRORS=false   (hides technical reasons in error replies; use in production)
+CONFIGURED_MODEL = (os.getenv("GEMINI_MODEL") or "").strip().replace("models/", "") or None
+DEBUG_ERRORS = os.getenv("DEBUG_ERRORS", "true").lower() == "true"
+
+# Time limits (so a slow call can never hang the chat)
+GEMINI_TIMEOUT_MS = 15000   # each Gemini call, in milliseconds
+TOTAL_BUDGET_S = 35         # total time for all retries (the chat page waits 60s)
+SEARCH_TIMEOUT_S = 10       # document search, in seconds
+
+_search_pool = ThreadPoolExecutor(max_workers=2)
 
 EMERGENCY_KEYWORDS = [
     "severe difficulty breathing",
@@ -36,22 +55,32 @@ EMERGENCY_KEYWORDS = [
 app = FastAPI(
     title="Femmely AI Service",
     description="AI-powered women's wellness assistant with RAG",
-    version="1.1.0"
+    version="1.4.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Gemini API setup
-api_key = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=api_key) if api_key else None
+# ---------- Gemini setup ----------
 
-# RAG setup
+api_key = os.getenv("GEMINI_API_KEY")
+
+client = (
+    genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+    )
+    if api_key
+    else None
+)
+
+# ---------- RAG setup ----------
+
 vectorstore = None
 
 if api_key:
@@ -59,13 +88,13 @@ if api_key:
         embeddings = GoogleGenerativeAIEmbeddings(
             model="gemini-embedding-001",
             google_api_key=api_key,
-            task_type="RETRIEVAL_QUERY"
+            task_type="RETRIEVAL_QUERY",
         )
 
         vectorstore = Chroma(
             collection_name="femmely_health",
             embedding_function=embeddings,
-            persist_directory="knowledge-base/vectorstore"
+            persist_directory=VECTORSTORE_DIR,
         )
 
         print("Femmely RAG vector database loaded successfully!")
@@ -74,17 +103,136 @@ if api_key:
         print("RAG initialization error:", str(error))
 
 
-# Previous conversation message structure
+# ---------- Model selection ----------
+
+_discovered_model = None
+_model_cache = {"time": 0.0, "names": []}
+_SKIP_WORDS = ("image", "tts", "audio", "live", "embedding", "vision", "robotics", "computer")
+
+
+def list_flash_models(exclude=None):
+    """Flash models that this API key can use for text generation."""
+    names = []
+
+    for model in client.models.list():
+        name = (getattr(model, "name", "") or "").replace("models/", "")
+        actions = getattr(model, "supported_actions", None) or []
+
+        if "flash" not in name:
+            continue
+        if any(word in name for word in _SKIP_WORDS):
+            continue
+        if actions and "generateContent" not in actions:
+            continue
+        if name == exclude:
+            continue
+
+        names.append(name)
+
+    return names
+
+
+def ordered_flash_models():
+    """Usable Flash models, best first (stable full models, then lite ones). Cached for 10 minutes."""
+    if _model_cache["names"] and time.time() - _model_cache["time"] < 600:
+        return _model_cache["names"]
+
+    names = list_flash_models()
+    stable = [n for n in names if "preview" not in n and "exp" not in n] or names
+    full = sorted([n for n in stable if "lite" not in n], reverse=True)
+    lite = sorted([n for n in stable if "lite" in n], reverse=True)
+
+    _model_cache["names"] = full + lite
+    _model_cache["time"] = time.time()
+    return _model_cache["names"]
+
+
+# ---------- Error type helpers ----------
+
+def is_overloaded_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "503" in text or "unavailable" in text or "overloaded" in text or "high demand" in text
+
+
+def is_quota_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "429" in text or "quota" in text or "resource_exhausted" in text
+
+
+def is_timeout_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "timed out" in text or "timeout" in text or "deadline" in text
+
+
+def is_key_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "api key" in text or "api_key" in text or "permission_denied" in text or "403" in text
+
+
+def generate_reply(prompt: str):
+    """Calls Gemini. Retries once if busy, then tries other Flash models."""
+    global _discovered_model
+
+    deadline = time.time() + TOTAL_BUDGET_S
+
+    models = []
+    if CONFIGURED_MODEL:
+        models.append(CONFIGURED_MODEL)
+    if _discovered_model and _discovered_model not in models:
+        models.append(_discovered_model)
+
+    try:
+        for name in ordered_flash_models():
+            if name not in models:
+                models.append(name)
+    except Exception as error:
+        print("Could not list models:", repr(error))
+        if not models:
+            raise
+
+    models = models[:4]
+    last_error = None
+
+    for model in models:
+        for attempt in range(2):
+            if time.time() > deadline:
+                raise last_error or RuntimeError("The AI took too long to answer")
+
+            try:
+                response = client.models.generate_content(model=model, contents=prompt)
+                _discovered_model = model
+                print("Answered by model:", model)
+                return response
+
+            except Exception as error:
+                last_error = error
+                print(f"Model {model} failed (attempt {attempt + 1}):", str(error)[:150])
+
+                if is_key_error(error):
+                    raise  # another model will not fix a bad key
+
+                if is_overloaded_error(error) and attempt == 0:
+                    time.sleep(1.5)
+                    continue  # one retry on the same model
+
+                break  # try the next model
+
+    raise last_error or RuntimeError("No Gemini model could answer")
+
+
+# ---------- Request models ----------
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
 
 
-# Chat request structure
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=4000)
     history: list[ChatMessage] = Field(default_factory=list)
 
+
+# ---------- Helpers ----------
 
 def check_emergency(message: str):
     message = message.lower()
@@ -96,17 +244,15 @@ def check_emergency(message: str):
     return False
 
 
-# Retrieve relevant information from ChromaDB
+# Retrieve relevant information from ChromaDB (gives up after SEARCH_TIMEOUT_S)
 def retrieve_medical_context(question: str):
-
     if vectorstore is None:
         return "", []
 
     try:
-        documents = vectorstore.similarity_search(
-            question,
-            k=3
-        )
+        documents = _search_pool.submit(
+            vectorstore.similarity_search, question, 3
+        ).result(timeout=SEARCH_TIMEOUT_S)
 
         context = ""
         sources = []
@@ -116,7 +262,7 @@ def retrieve_medical_context(question: str):
 
             source_info = {
                 "source": document.metadata.get("source", "Unknown"),
-                "page": document.metadata.get("page", "Unknown")
+                "page": document.metadata.get("page", "Unknown"),
             }
 
             if source_info not in sources:
@@ -124,17 +270,20 @@ def retrieve_medical_context(question: str):
 
         return context, sources
 
+    except FutureTimeout:
+        print(f"RAG search took longer than {SEARCH_TIMEOUT_S}s, answering without documents.")
+        return "", []
+
     except Exception as error:
         print("RAG retrieval error:", str(error))
         return "", []
 
 
+# ---------- Routes ----------
+
 @app.get("/")
 def home():
-    return {
-        "success": True,
-        "message": "Femmely AI Service is running!"
-    }
+    return {"success": True, "message": "Femmely AI Service is running!"}
 
 
 @app.get("/health")
@@ -142,17 +291,31 @@ def health_check():
     return {
         "status": "healthy",
         "service": "Femmely AI",
-        "rag_enabled": vectorstore is not None
+        "version": "1.4.0",
+        "gemini_key_loaded": client is not None,
+        "rag_enabled": vectorstore is not None,
+        "model": CONFIGURED_MODEL or _discovered_model or "auto (chosen on first chat)",
     }
+
+
+@app.get("/models")
+def available_models():
+    """Lists the Flash models your API key can use (helps you set GEMINI_MODEL)."""
+    if not client:
+        raise HTTPException(status_code=500, detail="Gemini API key is not configured.")
+
+    try:
+        return {"models": list_flash_models()}
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error)[:300])
 
 
 @app.post("/api/chat")
 def chat(request: ChatRequest):
-
     if not client:
         raise HTTPException(
             status_code=500,
-            detail="Gemini API key is not configured."
+            detail="Gemini API key is not configured. Add GEMINI_API_KEY to ai-service/.env and restart.",
         )
 
     # Emergency check comes before RAG and Gemini
@@ -167,14 +330,12 @@ def chat(request: ChatRequest):
                 "Please do not wait for an AI response."
             ),
             "emergency": True,
-            "sources": []
+            "sources": [],
         }
 
     try:
         # Retrieve relevant medical information
-        medical_context, sources = retrieve_medical_context(
-            request.message
-        )
+        medical_context, sources = retrieve_medical_context(request.message)
 
         # Keep only the latest 10 previous messages
         recent_history = request.history[-10:]
@@ -183,10 +344,7 @@ def chat(request: ChatRequest):
 
         for msg in recent_history:
             speaker = "User" if msg.role == "user" else "Femmely"
-
-            conversation_context += (
-                f"{speaker}: {msg.text[:2000]}\n"
-            )
+            conversation_context += f"{speaker}: {msg.text[:2000]}\n"
 
         if medical_context:
             rag_context = medical_context
@@ -266,25 +424,48 @@ LATEST USER MESSAGE:
 Respond naturally and helpfully.
 """
 
-        response = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt
-        )
+        response = generate_reply(prompt)
 
-        if not response.text:
-            raise Exception("Empty response from Gemini")
+        reply = (getattr(response, "text", None) or "").strip()
+
+        if not reply:
+            raise RuntimeError("Gemini returned an empty response")
 
         return {
             "success": True,
-            "reply": response.text,
+            "reply": reply,
             "emergency": False,
-            "sources": sources
+            "sources": sources,
         }
 
+    except HTTPException:
+        raise
+
     except Exception as error:
-        print("Gemini API error:", str(error))
+        print("Gemini API error:", repr(error))
+        traceback.print_exc()
+
+        if is_overloaded_error(error):
+            raise HTTPException(
+                status_code=503,
+                detail="Google's AI is very busy right now. Please try again in a minute.",
+            )
+
+        if is_quota_error(error):
+            raise HTTPException(
+                status_code=429,
+                detail="The AI's free usage limit has been reached. Please wait a minute and try again.",
+            )
+
+        if is_timeout_error(error):
+            raise HTTPException(
+                status_code=504,
+                detail="Google's AI did not answer in time. Please check your internet connection and try again.",
+            )
+
+        reason = f" ({str(error)[:200]})" if DEBUG_ERRORS else ""
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to generate a response right now."
+            detail="Unable to generate a response right now." + reason,
         )
