@@ -35,7 +35,7 @@ const readJson = async (response) => {
 };
 
 // Calls the Python AI service and returns { reply, emergency, sources }
-async function askAI(message, history) {
+async function askAI(message, history, medicalContext) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
 
@@ -43,7 +43,12 @@ async function askAI(message, history) {
     const response = await fetch(AI_API, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, history }),
+        body: JSON.stringify({
+        message,
+        history,
+        medical_history: medicalContext?.items || [],
+        medical_history_other: medicalContext?.other || "",
+      }),
       signal: controller.signal,
     });
 
@@ -81,7 +86,7 @@ async function askAI(message, history) {
   }
 }
 
-function ChatAssistant({ onBack, conversationId: initialConversationId = null }) {
+function ChatAssistant({ onBack, conversationId: initialConversationId = null, medicalContext = null }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -350,7 +355,7 @@ function ChatAssistant({ onBack, conversationId: initialConversationId = null })
     // Step 1: get the answer from the AI service
     let ai;
     try {
-      ai = await askAI(userMessage, history);
+      ai = await askAI(userMessage, history, medicalContext);
     } catch (error) {
       console.error("AI error:", error);
 

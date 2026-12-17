@@ -1,3 +1,4 @@
+
 import useCycleSync from "../useCycleSync";
 import { useMemo, useState } from "react";
 import useProfile from "../useProfile";
@@ -7,6 +8,8 @@ import FindDoctors from "./FindDoctors";
 import MyAppointments from "./MyAppointments";
 import DoctorDashboard from "./DoctorDashboard";
 import SettingsPage from "./Settings";
+import { getEffectiveCycle } from "../cycleMath";
+import MedicalHistory from "./MedicalHistory";
 
 import {
   Heart, LayoutDashboard, CalendarDays, Smile, Sparkles,
@@ -178,6 +181,9 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
   const [lastPeriod, setLastPeriod] = useState("");
   const [cycleLength, setCycleLength] = useState(28);
   const [periodDuration, setPeriodDuration] = useState(5);
+  const [cycleType, setCycleType] = useState("fixed");
+  const [variationDirection, setVariationDirection] = useState("late");
+  const [variationDays, setVariationDays] = useState(0);
   const [periods, setPeriods] = useState([]);
   const [wellnessHistory, setWellnessHistory] = useState([]);
 
@@ -202,30 +208,49 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
   };
 
   // Cycle data sync (localStorage + MongoDB)
-  const { syncStatus } = useCycleSync({
+    const { syncStatus } = useCycleSync({
     storageKey,
     lastPeriod,
     cycleLength,
     periodDuration,
+    cycleType,
+    variationDirection,
+    variationDays,
     periods,
     wellnessHistory,
     setLastPeriod,
     setCycleLength,
     setPeriodDuration,
+    setCycleType,
+    setVariationDirection,
+    setVariationDays,
     setPeriods,
     setWellnessHistory,
   });
 
   // Onboarding profile
-  const { profile, loading: profileLoading, saveProfile } = useProfile(storageKey);
+    const { profile, loading: profileLoading, saveProfile, saveMedicalHistory } = useProfile(storageKey);
 
   const validLastPeriod = useMemo(() => parseDate(lastPeriod), [lastPeriod]);
 
+  //new
+  // Cycle length used for predictions (fixed days, or usual days moved early/late)
+  const effectiveCycle = getEffectiveCycle({
+    cycleLength,
+    cycleType,
+    variationDirection,
+    variationDays,
+  });
+
   const nextPeriod = useMemo(() => {
     if (!validLastPeriod) return null;
-    const length = Number(cycleLength);
-    if (!Number.isFinite(length) || length < 15 || length > 60) return null;
-    return addDays(validLastPeriod, length);
+    return addDays(validLastPeriod, effectiveCycle);
+  }, [validLastPeriod, effectiveCycle]);
+
+  // The date without the early/late shift (shown for variable cycles)
+  const usualNextPeriod = useMemo(() => {
+    if (!validLastPeriod) return null;
+    return addDays(validLastPeriod, Number(cycleLength) || 28);
   }, [validLastPeriod, cycleLength]);
 
   const periodStarts = useMemo(() => {
@@ -248,12 +273,12 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
   today.setHours(12, 0, 0, 0);
 
   const cycleDay = validLastPeriod
-    ? Math.max(1, daysBetween(validLastPeriod, today) % Number(cycleLength || 28) + 1)
+    ? Math.max(1, daysBetween(validLastPeriod, today) % effectiveCycle + 1)
     : null;
 
-  const phase = getPhase(cycleDay, Number(cycleLength) || 28);
+  const phase = getPhase(cycleDay, effectiveCycle);
   const ovulationDate = validLastPeriod
-    ? addDays(validLastPeriod, Math.max(9, Number(cycleLength) - 14))
+    ? addDays(validLastPeriod, Math.max(9, effectiveCycle - 14))
     : null;
 
   const toggleSymptom = (item) => {
@@ -291,6 +316,14 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
     if (duration < 1 || duration > 10 || !Number.isFinite(duration)) {
       setPeriodNotice("Period duration should be between 1 and 10 days.");
       return;
+    }
+
+        if (cycleType === "variable") {
+      const days = Number(variationDays);
+      if (!Number.isInteger(days) || days < 1 || days > 15) {
+        setPeriodNotice(`Please enter by how many days your period usually comes ${variationDirection} (1 to 15).`);
+        return;
+      }
     }
 
     const key = dateKey(date);
@@ -333,15 +366,14 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
     });
   };
 
-  const getPredictedPeriodForDate = (date) => {
+    const getPredictedPeriodForDate = (date) => {
     if (!validLastPeriod || !nextPeriod) return false;
 
-    const cycle = Number(cycleLength);
     const offset = daysBetween(validLastPeriod, date);
     if (offset < 0) return false;
 
-    const dayInCycle = offset % cycle;
-    return offset >= cycle && dayInCycle < Number(periodDuration);
+    const dayInCycle = offset % effectiveCycle;
+    return offset >= effectiveCycle && dayInCycle < Number(periodDuration);
   };
 
   const getCalendarDays = () => {
@@ -371,6 +403,14 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
     syncStatus === "synced" ? "bg-green-500"
       : syncStatus === "offline" ? "bg-red-500"
         : "bg-amber-400";
+
+  // One heading only (this was printed twice before)
+  const pageTitle =
+    activeView === "dashboard" ? `Hello, ${user?.name || "there"} ✨`
+      : activeView === "cycle" ? "Your Cycle 🌸"
+        : activeView === "wellness" ? "Daily Check-in 💗"
+          : activeView === "settings" ? "Settings ⚙️"
+            : "Your Insights ✨";
 
   // Plain JSX elements (not components) so React doesn't remount them on every render.
   const sidebarContent = (
@@ -430,7 +470,7 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
         </button>
       </nav>
 
-      <div className="mt-8 border-t border-[#d9a0b0]/50 pt-6">
+      <div className="mt-8 border-t border-[#d9a0b0]/50 pt-6 space-y-1">
         <p className="text-[10px] font-bold uppercase tracking-[2px] text-gray-400 px-3 mb-3">
           Support
         </p>
@@ -446,19 +486,16 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
         >
           <CalendarDays size={19} /> My Appointments
         </button>
-        <div className="px-4 py-3 text-sm text-gray-500 flex items-center gap-3">
-          
-          <button
-         onClick={() => { setActiveView("settings"); setMobileMenu(false); }}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition ${
-                     activeView === "settings"
-                     ? "bg-rose-100 text-[#a3295c]"
-                    : "text-gray-500 hover:bg-rose-50 hover:text-[#a3295c]"
-                     }`}
->
-                   <Settings size={19} /> Settings
-                       </button>
-        </div>
+        <button
+          onClick={() => { setActiveView("settings"); setMobileMenu(false); }}
+          className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition ${
+            activeView === "settings"
+              ? "bg-rose-100 text-[#a3295c]"
+              : "text-gray-500 hover:bg-rose-50 hover:text-[#a3295c]"
+          }`}
+        >
+          <Settings size={19} /> Settings
+        </button>
       </div>
 
       <div className="mt-auto pt-6 border-t border-[#d9a0b0]/50">
@@ -535,9 +572,14 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
 
   if (showChat) {
     return (
-      <ChatAssistant
+            <ChatAssistant
         onBack={() => setShowChat(false)}
         conversationId={selectedConversationId}
+        medicalContext={
+          profile?.medicalHistoryShareWithAI !== false && profile?.medicalHistory?.length
+            ? { items: profile.medicalHistory, other: profile.medicalHistoryOther || "" }
+            : null
+        }
       />
     );
   }
@@ -591,15 +633,7 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
               <p className="text-xs uppercase tracking-widest text-rose-500 font-semibold">
                 Your personal wellness space
               </p>
-              <h2 className="text-2xl md:text-3xl font-bold mt-1">
-                {activeView === "dashboard" ? `Hello, ${user?.name || "there"} ✨` :
-                  activeView === "cycle" ? "Your Cycle 🌸" :
-                    activeView === "wellness" ? "Daily Check-in 💗" : "Your Insights ✨"}
-                    {activeView === "dashboard" ? `Hello, ${user?.name || "there"} ✨` :
-                    activeView === "cycle" ? "Your Cycle 🌸" :
-                          activeView === "wellness" ? "Daily Check-in 💗" :
-                         activeView === "settings" ? "Settings ⚙️" : "Your Insights ✨"}
-              </h2>
+              <h2 className="text-2xl md:text-3xl font-bold mt-1">{pageTitle}</h2>
             </div>
           </div>
           <div className="hidden sm:flex w-11 h-11 rounded-full bg-rose-100 items-center justify-center text-[#a3295c]">
@@ -707,6 +741,25 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
                   <span key={c} className="text-[11px] bg-rose-50 text-[#a3295c] rounded-full px-3 py-1">{c}</span>
                 ))}
               </div>
+              {/* // new */}
+
+                  {/* {(profile?.concernsOther || profile?.reasonsOther) && (
+                <div className="mb-4 rounded-2xl bg-[#fff7f8] border border-[#d9a0b0]/40 p-4 text-xs text-gray-600 space-y-1 leading-5">
+                  {profile?.concernsOther && (
+                    <p><span className="font-semibold">Your note about how you feel:</span> {profile.concernsOther}</p>
+                  )}
+                  {profile?.reasonsOther && (
+                    <p><span className="font-semibold">Your note about possible causes:</span> {profile.reasonsOther}</p>
+                  )}
+                </div>
+              )} */}
+
+                 {profile?.concernsOther && (
+                <div className="mb-4 rounded-2xl bg-[#fff7f8] border border-[#d9a0b0]/40 p-4 text-xs text-gray-600 leading-5">
+                  <p><span className="font-semibold">Your note about how you feel:</span> {profile.concernsOther}</p>
+                </div>
+              )}
+
               {getGuidance(profile).length === 0 ? (
                 <p className="text-sm text-gray-500">Keep tracking to get more personal insights.</p>
               ) : (
@@ -723,6 +776,10 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
                 General wellness information, not a diagnosis. See a doctor for severe or persistent symptoms.
               </p>
             </Card>
+
+            {/* //new */}
+
+               <MedicalHistory profile={profile} onSave={saveMedicalHistory} />
 
             <Card>
               <div className="flex items-center gap-3 mb-3">
@@ -845,15 +902,93 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
                 />
                 <p className="text-xs text-gray-400 mt-2">Tap the box and pick the first day of your last period.</p>
 
-                <label className="block text-sm font-medium mt-5 mb-2">Average cycle length</label>
-                <input
-                  type="number"
-                  min="15"
-                  max="60"
-                  value={cycleLength}
-                  onChange={(e) => setCycleLength(e.target.value)}
-                  className="w-full border border-rose-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-[#d9a0b0]"
-                />
+                                <p className="block text-sm font-medium mt-5 mb-2">Average cycle length</p>
+                <p className="text-xs text-gray-400 mb-3">Do your periods come on the same day every month?</p>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {[
+                    { value: "fixed", label: "Fixed" },
+                    { value: "variable", label: "Variable" },
+                  ].map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => { setCycleType(option.value); setPeriodNotice(""); }}
+                      className={`rounded-xl border px-4 py-3 text-sm font-medium transition ${
+                        cycleType === option.value
+                          ? "border-[#a3295c] bg-[#fff0f4] text-[#a3295c]"
+                          : "border-rose-200 text-gray-600 hover:bg-rose-50"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+
+                {cycleType === "fixed" ? (
+                  <>
+                    <label className="block text-sm font-medium mt-4 mb-2">My period comes every (days)</label>
+                    <input
+                      type="number"
+                      min="15"
+                      max="60"
+                      value={cycleLength}
+                      onChange={(e) => setCycleLength(e.target.value)}
+                      placeholder="e.g. 28"
+                      className="w-full border border-rose-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-[#d9a0b0]"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <label className="block text-sm font-medium mt-4 mb-2">My usual cycle length (days)</label>
+                    <input
+                      type="number"
+                      min="15"
+                      max="60"
+                      value={cycleLength}
+                      onChange={(e) => setCycleLength(e.target.value)}
+                      placeholder="e.g. 28"
+                      className="w-full border border-rose-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-[#d9a0b0]"
+                    />
+
+                    <p className="text-sm font-medium mt-4 mb-2">My period usually comes</p>
+                    <div className="grid grid-cols-2 gap-3">
+                      {[
+                        { value: "early", label: "Early" },
+                        { value: "late", label: "Late" },
+                      ].map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => { setVariationDirection(option.value); setPeriodNotice(""); }}
+                          className={`rounded-xl border px-4 py-3 text-sm font-medium transition ${
+                            variationDirection === option.value
+                              ? "border-[#a3295c] bg-[#fff0f4] text-[#a3295c]"
+                              : "border-rose-200 text-gray-600 hover:bg-rose-50"
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="block text-sm font-medium mt-4 mb-2">
+                      By how many days does it come {variationDirection}?
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="15"
+                      value={variationDays === 0 ? "" : variationDays}
+                      onChange={(e) => setVariationDays(e.target.value)}
+                      placeholder="e.g. 3"
+                      className="w-full border border-rose-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-[#d9a0b0]"
+                    />
+                    <p className="text-xs text-gray-400 mt-2">
+                      We will move your predicted dates {variationDirection === "early" ? "earlier" : "later"} by this many days.
+                    </p>
+                  </>
+                )}
 
                 <label className="block text-sm font-medium mt-5 mb-2">Period duration (days)</label>
                 <input
@@ -892,12 +1027,20 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
               <Card>
                 <p className="text-xs text-gray-400">Next estimated period</p>
                 <h3 className="text-lg font-bold mt-2">{nextPeriod ? formatDate(nextPeriod) : "—"}</h3>
-                <p className="text-xs text-gray-400 mt-1">Based on average cycle length</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {cycleType === "variable" && usualNextPeriod
+                    ? `Usually ${formatDate(usualNextPeriod)}, shifted ${variationDays || 0} day(s) ${variationDirection}`
+                    : "Based on your cycle length"}
+                </p>
               </Card>
               <Card>
                 <p className="text-xs text-gray-400">Average cycle length</p>
                 <h3 className="text-2xl font-bold mt-2">{cycleLength || "—"} days</h3>
-                <p className="text-xs text-gray-400 mt-1">Your entered estimate</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {cycleType === "variable"
+                    ? `Variable: ${variationDays || 0} day(s) ${variationDirection}`
+                    : "Fixed cycle"}
+                </p>
               </Card>
             </div>
 
@@ -1158,13 +1301,13 @@ function Dashboard({ onLogout, user, onUserUpdate }) {
           </div>
         )}
 
-    {activeView === "settings" && (
-  <SettingsPage
-    onUserUpdate={onUserUpdate}
-    onEditHealth={() => { setActiveView("dashboard"); setEditProfile(true); }}
-    onLogout={handleLogout}
-  />
-)}
+        {activeView === "settings" && (
+          <SettingsPage
+            onUserUpdate={onUserUpdate}
+            onEditHealth={() => { setActiveView("dashboard"); setEditProfile(true); }}
+            onLogout={handleLogout}
+          />
+        )}
 
         <footer className="text-center text-xs text-gray-400 mt-10">
           Made with care for every woman's journey · Femmely 💗

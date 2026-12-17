@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { User, Lock, HeartPulse, Download, Trash2, Check, AlertCircle } from "lucide-react";
+import { printReport } from "../reportBuilder";
 
 const API = "http://localhost:5000/api/settings";
 
@@ -135,21 +136,18 @@ export default function Settings({ onUserUpdate, onEditHealth, onLogout }) {
     }
   };
 
-  const downloadData = async () => {
+   const downloadData = async () => {
     setExportNotice(null);
     setExporting(true);
     try {
       const res = await axios.get(`${API}/export`, authHeaders());
-      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "femmely-my-data.json";
-      link.click();
-      URL.revokeObjectURL(url);
-      setExportNotice({ type: "ok", text: "Your data file has been downloaded." });
+      printReport(res.data);
+      setExportNotice({
+        type: "ok",
+        text: 'Your report is ready. In the window that opens, choose "Save as PDF" as the destination and click Save.',
+      });
     } catch (err) {
-      setExportNotice({ type: "error", text: errorText(err, "Could not download your data.") });
+      setExportNotice({ type: "error", text: errorText(err, "Could not create your report.") });
     } finally {
       setExporting(false);
     }
@@ -289,12 +287,13 @@ export default function Settings({ onUserUpdate, onEditHealth, onLogout }) {
         </button>
       </Section>
 
-      <Section icon={Download} title="Your data" subtitle="You own your information">
+           <Section icon={Download} title="Your report" subtitle="A detailed summary you can keep or share">
         <p className="text-sm text-gray-500 leading-6">
-          Download a copy of your account details, cycle records, check-ins, chats and appointments.
+          Create a detailed health report as a PDF with your profile, cycle tracking, daily check-ins,
+          guidance and AI assistant activity.
         </p>
         <button type="button" onClick={downloadData} disabled={exporting} className={buttonClass}>
-          {exporting ? "Preparing..." : "Download my data"}
+          {exporting ? "Preparing..." : "Download my report (PDF)"}
         </button>
         <Notice notice={exportNotice} />
       </Section>

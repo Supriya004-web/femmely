@@ -30,6 +30,13 @@ const userSchema = new mongoose.Schema(
       enum: ["hi", "en"],
       default: "hi",
     },
+
+    // "patient" for everyone who signs up; "doctor" is set by you (see below)
+    role: {
+      type: String,
+      enum: ["patient", "doctor"],
+      default: "patient",
+    },
   },
   { timestamps: true }
 );
@@ -45,4 +52,4 @@ userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
 };
 
-module.exports = mongoose.model("User", userSchema);
+module.exports = mongoose.models.User || mongoose.model("User", userSchema);

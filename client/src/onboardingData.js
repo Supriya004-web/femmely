@@ -26,6 +26,20 @@ export const LIFE_STAGES = [
 
 export const NONE_CONCERN = "None of these";
 export const NOT_SURE = "Not sure";
+export const OTHER = "Other";
+export const NO_CONDITIONS = "No known medical conditions";
+
+export const MEDICAL_OPTIONS = [
+  "Diabetes",
+  "Thyroid",
+  "PCOS",
+  "PCOD",
+  "Anemia",
+  "Blood Pressure",
+  "Endometriosis",
+  OTHER,
+  NO_CONDITIONS,
+];
 
 const COMMON_CONCERNS = [
   "Painful periods", "Irregular periods", "Heavy bleeding", "Missed periods",
@@ -52,7 +66,11 @@ const CONCERNS_BY_STAGE = {
   ],
 };
 
-export const getConcernOptions = (stage) => CONCERNS_BY_STAGE[stage] || COMMON_CONCERNS;
+// "Other" is always the last option
+export const getConcernOptions = (stage) => [
+  ...(CONCERNS_BY_STAGE[stage] || COMMON_CONCERNS),
+  OTHER,
+];
 
 const REASONS = {
   periods: {
@@ -99,7 +117,10 @@ const REASONS = {
   },
 };
 
-export const getReasonConfig = (stage) => REASONS[stage] || REASONS.exploring;
+export const getReasonConfig = (stage) => {
+  const config = REASONS[stage] || REASONS.exploring;
+  return { ...config, options: [...config.options, OTHER] };
+};
 
 // Simple educational tips shown on the dashboard.
 const TIPS = {

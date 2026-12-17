@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+ import { useEffect, useState } from "react";
 
 const API_URL = "http://localhost:5000/api/cycle";
 
@@ -10,16 +10,34 @@ const hasSavedData = (data) =>
         (Array.isArray(data.wellnessHistory) && data.wellnessHistory.length))
   );
 
+// The exact shape sent to the server
+const toPayload = (d) => ({
+  lastPeriod: d.lastPeriod || "",
+  cycleLength: d.cycleLength || 28,
+  periodDuration: d.periodDuration || 5,
+  cycleType: d.cycleType === "variable" ? "variable" : "fixed",
+  variationDirection: d.variationDirection === "early" ? "early" : "late",
+  variationDays: Number(d.variationDays) || 0,
+  periods: Array.isArray(d.periods) ? d.periods : [],
+  wellnessHistory: Array.isArray(d.wellnessHistory) ? d.wellnessHistory : [],
+});
+
 export default function useCycleSync({
   storageKey,
   lastPeriod,
   cycleLength,
   periodDuration,
+  cycleType,
+  variationDirection,
+  variationDays,
   periods,
   wellnessHistory,
   setLastPeriod,
   setCycleLength,
   setPeriodDuration,
+  setCycleType,
+  setVariationDirection,
+  setVariationDays,
   setPeriods,
   setWellnessHistory,
 }) {
@@ -49,10 +67,11 @@ export default function useCycleSync({
         setLastPeriod(data.lastPeriod || "");
         setCycleLength(data.cycleLength || 28);
         setPeriodDuration(data.periodDuration || 5);
+        setCycleType(data.cycleType === "variable" ? "variable" : "fixed");
+        setVariationDirection(data.variationDirection === "early" ? "early" : "late");
+        setVariationDays(data.variationDays ?? 0);
         setPeriods(Array.isArray(data.periods) ? data.periods : []);
-        setWellnessHistory(
-          Array.isArray(data.wellnessHistory) ? data.wellnessHistory : []
-        );
+        setWellnessHistory(Array.isArray(data.wellnessHistory) ? data.wellnessHistory : []);
       };
 
       const token = localStorage.getItem("femmelyToken");
@@ -84,13 +103,7 @@ export default function useCycleSync({
               "Content-Type": "application/json",
               Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify({
-              lastPeriod: localData.lastPeriod || "",
-              cycleLength: localData.cycleLength || 28,
-              periodDuration: localData.periodDuration || 5,
-              periods: localData.periods || [],
-              wellnessHistory: localData.wellnessHistory || [],
-            }),
+            body: JSON.stringify(toPayload(localData)),
           });
 
           if (!migration.ok) throw new Error("Could not migrate local data");
@@ -115,6 +128,7 @@ export default function useCycleSync({
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
   // Save changes locally and sync them to MongoDB.
@@ -125,6 +139,9 @@ export default function useCycleSync({
       lastPeriod,
       cycleLength,
       periodDuration,
+      cycleType,
+      variationDirection,
+      variationDays,
       periods,
       wellnessHistory,
     };
@@ -136,6 +153,7 @@ export default function useCycleSync({
     }
 
     const token = localStorage.getItem("femmelyToken");
+
     if (!token) {
       setSyncStatus("local");
       return;
@@ -151,7 +169,7 @@ export default function useCycleSync({
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(data),
+          body: JSON.stringify(toPayload(data)),
         });
 
         if (!response.ok) throw new Error("Save failed");
@@ -170,6 +188,9 @@ export default function useCycleSync({
     lastPeriod,
     cycleLength,
     periodDuration,
+    cycleType,
+    variationDirection,
+    variationDays,
     periods,
     wellnessHistory,
   ]);
