@@ -10,8 +10,6 @@ import {
   X,
   MessageCircle,
   Trash2,
-  BookOpen,
-  FileText,
   AlertCircle,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -616,34 +614,7 @@ function ChatAssistant({ onBack, conversationId: initialConversationId = null, m
                             {msg.text}
                           </ReactMarkdown>
 
-                          {msg.sources?.length > 0 && (
-                            <div className="mt-4 pt-3 border-t border-pink-100">
-                              <div className="flex items-center gap-2 mb-2">
-                                <BookOpen size={16} className="text-pink-500" />
-                                <span className="text-sm font-semibold text-gray-700">
-                                  Sources
-                                </span>
-                              </div>
 
-                              <div className="space-y-2">
-                                {msg.sources.map((source, sourceIndex) => (
-                                  <div
-                                    key={`${source.source}-${source.page}-${sourceIndex}`}
-                                    className="text-xs text-gray-500 flex items-center gap-2"
-                                  >
-                                    <FileText
-                                      size={14}
-                                      className="text-pink-400"
-                                    />
-                                    <span>
-                                      {source.source}
-                                      {source.page ? ` · Page ${source.page}` : ""}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
                         </>
                       )}
                     </div>
